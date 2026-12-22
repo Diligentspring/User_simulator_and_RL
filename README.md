@@ -8,7 +8,7 @@ Mix contains real interactions from a feed that combines organic videos, ads, li
 
 **[Download Mix v1.1 (1.01 GiB)](https://github.com/Diligentspring/User_simulator_and_RL/releases/download/v1.1/mix-release.zip)** · [SHA-256 checksum](https://github.com/Diligentspring/User_simulator_and_RL/releases/download/v1.1/mix-release.zip.sha256) · [Release page](https://github.com/Diligentspring/User_simulator_and_RL/releases/tag/v1.1)
 
-Sign in with a GitHub account that has repository access. The data and checksum are separate downloads. The repository contains the training code, converter and dataset guides in [English](dataset/README.md) and [中文](dataset/README.zh-CN.md).
+The data and checksum are separate downloads. The repository contains the training code, converter and dataset guides in [English](dataset/README.md) and [中文](dataset/README.zh-CN.md).
 
 **Schema 5 requires fresh CSVs and checkpoints.** The item reader now expects an eight-category `onehot_feat2` column. Regenerate all three CSVs and retrain the response model before running revisit prediction or RL.
 
@@ -21,7 +21,7 @@ Sign in with a GitHub account that has repository access. The data and checksum 
 - **Mix-3D** covers the first three days of Mix-21D. Use `study_day < 3` for descriptive statistics. For training, use the [CSV converter](#prepare-the-simulator-inputs) to restore the three-day item features, context bins and interaction order.
 - **Randomized trial** (`randomized-trial.parquet`) contains 156,443 sessions with 6,004,113 ordered positions. The trial and observational log use independent identifiers. Do not join them.
 
-For the study’s extended definition of organic video traffic, use `exposure_type == 1` in the observational log and `item_type__organic` at each trial position. Organic live streams form a separate category.
+In the observational log, use `exposure_type == 1` to select organic videos. For Figure 2, use `item_type__organic` in the randomized trial and take up to the first 20 organic videos per session. See the [trial analysis instructions](dataset/README.md#reproducing-table-2-and-figure-2).
 
 The archive includes English and Chinese guides (`README.md` and `README.zh-CN.md`), a file manifest and a CSV converter. Identifiers are randomized, but rare activity patterns can still distinguish individuals. Avoid re-identification and report aggregate results.
 

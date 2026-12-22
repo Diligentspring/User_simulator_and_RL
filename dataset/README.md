@@ -16,14 +16,14 @@ Mix supports research on mixed-ranking feeds, immediate feedback, session termin
 * `randomized-trial.parquet` contains 156,443 session records with 6,004,113 ordered positions.
 * `manifest.json` lists schema version 5, SHA-256 digests, column names and counts. The Parquet files use Zstandard compression. `public_schema.py` includes the categorical codebooks.
 
-## Extended organic traffic
+## Organic traffic in the observational log
 
-Use **`exposure_type == 1`** in Mix and **`item_type__organic`** at each trial position. The extended definition includes the standard organic video feed and the additional organic video sources used in the study. Organic live streams form a separate category. Use the exposure label even if the item metadata differ.
+In Mix-21D and Mix-3D, select **`exposure_type == 1`** for organic videos and **`exposure_type == 3`** for organic live streams. Use the exposure label even if the item metadata differ.
 
 | exposure_type | Exposure class | Mix-21D count |
 | ---: | --- | ---: |
 | 0 | Other | 2,167,939 |
-| 1 | Organic video, extended definition | 40,240,498 |
+| 1 | Organic video | 40,240,498 |
 | 2 | Advertisement | 11,224,262 |
 | 3 | Organic live stream | 2,538,153 |
 | 4 | E-commerce video | 4,222,930 |
@@ -59,7 +59,7 @@ print(organic / events, total_ms / sessions / 60000)
 | `valid_play`, `short_view`, `long_view` | Valid play, play strictly between 0 and 3,000 ms, and long view. Live long views exceed 60,000 ms. Other long views use the logged label. |
 | `like`, `comment`, `follow`, `forward`, `leave` | Boolean feedback. Leave marks the last exposure of a physical session. |
 | `session_play_duration_ms`, `session_content_count` | Total session playback in milliseconds and source content count. The content count can differ from the exposure count. |
-| `session_exposure_count`, `session_revenue_count` | All exposures and the subset outside the extended organic video class. |
+| `session_exposure_count`, `session_revenue_count` | Total session exposures and the number with `exposure_type != 1`, including unknown. |
 | `session_activity_group` | 0 denotes other. Codes 1–5 denote full, high, middle, low and new. Low and new each pool related subgroups. |
 | `next_session_gap_minutes` | Minutes from the session end to the next physical session start. Missing for overlaps and unavailable successors. |
 
@@ -114,10 +114,25 @@ The mutually exclusive `arm__control` and `arm__revenue_filtered` flags record a
 | `source_content_count`, `event_count`, `total_play_duration_seconds` | Source content count, ordered list length and total playback in seconds |
 | `previous_record_gap_minutes`, `table2_previous_gap_minutes` | Minutes since the previous record in the full sequence and study cohort respectively. Null without a valid predecessor. |
 | `activity_band__*` | Coarse device activity group, one of unknown, high, medium or low_or_new. Rare profiles are pooled into unknown. |
-| `item_type__*` | One true flag per position among other, organic, advertisement, organic_live, commerce_video and commerce_live. Unclassified sources fall under other. |
+| `item_type__*` | Each position has exactly one active flag among `other`, `organic`, `advertisement`, `organic_live`, `commerce_video` and `commerce_live`. Use `item_type__organic` to identify organic videos. |
 | `ordered_*` | Boolean lists for shown, valid_play, short_view, long_view, like, comment, follow and forward. Long view follows the trial log. Missing observations are null. |
 
 Lists have the same position index and length `event_count`. Account for repeated sessions within device clusters. Trial gaps refer to a predecessor, while Mix gaps refer to a successor.
+
+### Reproducing Table 2 and Figure 2
+
+The full trial contains 4,411,697 organic video positions across 156,443 sessions.
+
+For both analyses, select `included_in_table2 == true` and group by the recorded arm. A false `item_type__organic` flag alone does not identify a revenue item.
+
+* **Table 2.** Average `total_play_duration_seconds / 60` across all selected sessions. For revisit gap, average only non-null `table2_previous_gap_minutes` values. This gives 74,009 gaps in control and 76,789 in the filtered arm. Both means use the full session record without filtering items.
+* **Figure 2.** Within each selected session, keep the positions where `item_type__organic` is true, in order. Number them from 1 and take up to 20. Apply the same indices to the seven feedback lists, with no extra filter on `ordered_shown`. At each rank the denominator counts sessions that reach it. The numerator counts true feedback values. Null feedback contributes zero to the numerator. For example, the first valid-play rates are 59,436 / 76,698 in control and 60,853 / 79,610 in the filtered arm.
+
+From the extracted directory, run the following command with NumPy and PyArrow installed. It prints the group means and writes 280 rows to a new `figure2.csv` in the working directory. Rates range from 0 to 1.
+
+```bash
+python reproduce_rct.py
+```
 
 ## Privacy and appropriate use
 

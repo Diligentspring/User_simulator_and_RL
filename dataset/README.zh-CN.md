@@ -14,14 +14,14 @@ Mix 记录短视频混排场景中的用户行为，可用于研究自然视频�
 * `randomized-trial.parquet` 每行是一条实验会话记录，共 156,443 条，含 6,004,113 个有序位置。实验分组与观察数据中的曝光类别用途不同。
 * `manifest.json` 记录格式版本 5、文件 SHA-256、字段清单及核验计数。`public_schema.py` 给出训练分类码表。Parquet 采用 Zstandard 压缩。
 
-## 2. 扩展自然流量口径
+## 2. 观察数据的曝光类型
 
-**观察数据以每次曝光的 `exposure_type == 1` 识别扩展口径下的自然视频。** 该口径覆盖常规自然视频与统计时纳入的其他自然视频来源。自然直播单列。无需读取原始来源标识，或按物品 ID 推断曝光类型。RCT 中对应的是每个位置的 `item_type__organic`。
+在 Mix-21D 和 Mix-3D 中，用 **`exposure_type == 1`** 筛选自然视频，用 **`exposure_type == 3`** 筛选自然直播。曝光类型以每次曝光的标记为准。
 
 | exposure_type | 曝光类别 | Mix-21D 次数 |
 | ---: | --- | ---: |
 | 0 | 其他流量 | 2,167,939 |
-| 1 | 自然视频（扩展口径） | 40,240,498 |
+| 1 | 自然视频 | 40,240,498 |
 | 2 | 广告 | 11,224,262 |
 | 3 | 自然直播 | 2,538,153 |
 | 4 | 电商短视频 | 4,222,930 |
@@ -112,10 +112,25 @@ python prepare_response_data.py mix-21d.parquet mix21-reader
 | `source_content_count`, `event_count`, `total_play_duration_seconds` | 源内容数、有序列表长度和会话累计播放秒数 |
 | `previous_record_gap_minutes`, `table2_previous_gap_minutes` | 完整序列、分析样本序列各自到上一条记录的间隔。无有效前序时为空。 |
 | `activity_band__*` | 设备的粗分活跃度，取 unknown、high、medium 或 low_or_new，稀有画像归入 unknown |
-| `item_type__*` | 每个位置恰好一种类型。后缀为 other、organic、advertisement、organic_live、commerce_video、commerce_live。无法分类的来源并入 other。 |
+| `item_type__*` | 每个位置恰好有一个类别为真，分别为 `other`、`organic`、`advertisement`、`organic_live`、`commerce_video` 和 `commerce_live`。用 `item_type__organic` 识别自然视频。 |
 | `ordered_*` | shown、valid_play、short_view、long_view、like、comment、follow、forward 的布尔列表。保留实验来源的长播标记，缺失反馈为空。 |
 
 各列表按相同位置对齐，长度为 `event_count`。同一设备可贡献多次会话，进行统计推断时应考虑组内设备聚类。RCT 的间隔指向上一条记录，Mix 的间隔指向下一条。
+
+### 复现表 2 和图 2
+
+RCT 全表共 156,443 条会话记录，其中有 4,411,697 个自然视频位置。
+
+两项分析都先筛选 `included_in_table2 == true`，再按原始实验分组统计。不能仅凭 `item_type__organic` 为假就把该位置归为收益内容。
+
+* **表 2** 使用入选会话的完整记录，无需按内容类型筛选。会话时长取 `total_play_duration_seconds / 60` 的均值。回访间隔只对非空的 `table2_previous_gap_minutes` 求均值，对照组和过滤组分别有 74,009 和 76,789 个有效间隔。
+* **图 2** 在每条入选会话中按原顺序筛选 `item_type__organic` 为真的位置，从 1 开始重新编号，最多取前 20 个。用相同的位置索引读取七项反馈，不额外筛选 `ordered_shown`。每一名次的分母是达到该名次的会话数，分子是对应反馈为真的会话数。反馈为空时保留分母，分子不增加。例如，第一个自然视频的有效播放率在对照组为 59,436 / 76,698，在过滤组为 60,853 / 79,610。
+
+安装 NumPy 和 PyArrow 后，在解压目录运行下列命令。脚本会打印各组均值，并在工作目录新建 `figure2.csv`，输出 280 行结果，比例取值为 0 到 1。
+
+```bash
+python reproduce_rct.py
+```
 
 ## 6. 数据保护与使用边界
 
