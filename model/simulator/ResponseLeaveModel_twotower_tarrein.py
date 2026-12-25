@@ -193,7 +193,8 @@ class ResponseLeaveModel_twotower_tarrein(BaseModel):
                 Y = targets[fb].view(-1)
                 P = preds[:, :, i].view(-1)
                 W = loss_weight[:, :, i].view(-1)
-                point_loss = self.bce_loss(P, Y)
+                # Match KuaiSim's KRMBUserResponse training objective.
+                point_loss = self.bce_loss(self.sigmoid(P), Y)
                 behavior_loss[fb] = torch.mean(point_loss).item()
                 point_loss = torch.mean(point_loss * W)
                 point_loss = torch.mean(point_loss)

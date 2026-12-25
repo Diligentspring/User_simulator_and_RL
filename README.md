@@ -133,7 +133,8 @@ Both modes default to five epochs. Each validates on the full held-out logged va
 
 - Set `DATA_DIR` for the response launcher. Use the same `DATASET_NAME` for both launchers. RL reads CSV paths from the simulator log. If you override `BATCH_SIZE`, `LR`, `REG` or `N_LAYER`, pass the corresponding `SIM_BZ`, `SIM_LR`, `SIM_REG` or `SIM_N_LAYER` to RL, or set `SIM_LOG_PATH` to the exact `.model.log` file. Run all commands from the repository root.
 - For Mix-21D omit `--three-days` during conversion. Use a separate directory and run name, and pass `MIX_DAYS=21` to the RL launcher. This view has a substantially larger catalog and memory footprint. The quick check targets Mix-3D.
-- Retrain older response checkpoints with this version. It separates the two tag vocabularies, aligns the eight history signals by timestep and feeds raw logits to the weighted BCE loss. The launchers train new models from scratch. Reproducing paper metrics would require matching the original experiment settings and evaluation.
+- The response model follows [KuaiSim's loss implementation](https://github.com/kesenzhao/KuaiSim/blob/50fada408a3176e8e515a7db38d5fa81f69f4028/code/model/simulator/KRMBUserResponse.py#L320). For each raw score `z`, training passes `sigmoid(z)` to `BCEWithLogitsLoss` and weights the per-example loss. Inference uses `sigmoid(z)` directly.
+- Retrain the response model before running revisit prediction or RL with this objective. This release keeps separate tag vocabularies and aligns the eight historical signals by timestep. Exact reproduction of paper metrics also depends on the original preprocessing and evaluation settings.
 
 ## Input reference
 
