@@ -1,6 +1,6 @@
 # Reproducing the Mix experiments
 
-Use the **[v1.1 data](https://github.com/Diligentspring/User_simulator_and_RL/releases/tag/v1.1)** with the **[v1.1 code snapshot](https://github.com/Diligentspring/User_simulator_and_RL/tree/v1.1)**. The snapshot includes this guide and the training code used for the reproduction instructions below.
+Use the **[v1.1 data](https://github.com/Diligentspring/User_simulator_and_RL/releases/tag/v1.1)** with the **[v1.1 code snapshot](https://github.com/Diligentspring/User_simulator_and_RL/tree/v1.1)**. Use the [current guide on main](https://github.com/Diligentspring/User_simulator_and_RL/blob/main/REPRODUCIBILITY.md) for the updated Table 7 selection procedure. The training modules match the v1.1 snapshot.
 
 | Goal | What you can reproduce | Section |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ else
   shasum -a 256 -c mix-release.zip.sha256
 fi
 unzip -q mix-release.zip -d mix-release
-git clone --branch v1.1 https://github.com/Diligentspring/User_simulator_and_RL.git
+git clone --branch main https://github.com/Diligentspring/User_simulator_and_RL.git
 cd User_simulator_and_RL
 git rev-parse HEAD
 python3.10 -m venv .venv
@@ -119,14 +119,24 @@ python revisit_mix.py 3 ../data/mix3/retention_sessions.csv cpu
 python revisit_mix.py 21 ../data/mix21/retention_sessions.csv cpu
 ~~~
 
-| Result | Training objective | Hidden width | Adam LR | Validation criterion in paper | Archived epoch | Test mean, KuaiSim / Ours |
+| Result | Training objective | Hidden width | Adam LR | Validation criterion for reproduction | Archived epoch | Test mean, KuaiSim / Ours |
 | --- | --- | ---: | ---: | --- | ---: | --- |
 | Table 4, Mix-3D | MSE | 256 | 0.0005 | MAE | 9 | 4.1857 / 4.1453 hours |
-| Table 7, Mix-21D | Smooth L1, beta 1 hour | 128 | 0.0001 | MSE | 16 | 1242.0 / 1238.5 hours² |
+| Table 7, Mix-21D | Smooth L1, beta 1 hour | 128 | 0.0001 | Pooled MSE | 16 | 1242.0 / 1238.5 hours² |
 
-Use Adam, batch size 1,024, dropout 0.1 and head seeds `619607, 11, 22, 33, 44` with a fixed encoder. Average the five test metrics. The wrapper stops at the listed epoch and implements the objective in `get_loss`. The public base head accepts MSE only. A fresh run can differ through the encoder, input precision and minibatch order.
+Use Adam, batch size 1,024, dropout 0.1 and head seeds `619607, 11, 22, 33, 44` with a fixed encoder. Average the five test metrics. With the commands above, the wrapper stops at the listed epoch and implements the objective in `get_loss`. The public base head accepts MSE only. A fresh run can differ through the encoder, input precision and minibatch order.
 
-To repeat selection, save validation MAE and MSE and head weights after every epoch for 20 epochs per seed. For the reported Mix-3D comparison, minimize five-seed mean validation MAE separately per model over MSE training, widths 128/256 and learning rates 0.0001/0.0005. Both selected epoch 9 with the settings above. For the reported Mix-21D configuration, pool validation metrics equally over both models and all five seeds for each epoch. **The archived selector used MAE. Both pooled MAE and pooled MSE reached their minimum at epoch 16** for this configuration. This coincidence need not hold after retraining. Checkpoint selection was based on validation metrics. Treat these as historical settings and lock the selection rule before evaluating a fresh test set.
+**Table 4 (Mix-3D).** To repeat selection, minimize five-seed mean validation MAE separately per model over 20 epochs of MSE training, widths 128/256 and learning rates 0.0001/0.0005. Both models selected epoch 9 with the settings above.
+
+**Table 7 (Mix-21D).** Select one shared epoch by **minimum pooled validation MSE** for the fixed Smooth L1 configuration above. At each of 20 epochs, average the ten validation MSE values equally (two models × five seeds). Load all ten checkpoints from the selected epoch, then report each model's mean test MSE across its five seeds. Selecting each model separately would give different epochs.
+
+The initial search used validation MAE. The subsequent Table 7 evaluation repeated selection using validation MSE and verified the saved predictions against the reloaded checkpoints. Both pooled criteria selected epoch 16 in the archived runs. For a new comparison, use the MSE minimum even if it differs from epoch 16.
+
+To repeat MSE selection, provide both current-session caches in the same user and session order, with identical labels. The second cache requires a separately trained adapted KuaiSim encoder. The public model alone can reproduce the fixed-epoch procedure above. Extract the wrapper from this version of the guide.
+
+~~~bash
+python revisit_mix.py 21 ../data/mix21/retention_sessions.csv cpu --kuaisim-cache ../data/mix21_kuaisim/retention_sessions.csv
+~~~
 
 For the revisit significance comparison, average each test group's absolute (3D) or squared (21D) error over seeds before a two-sided paired t-test between models, then apply the nine-comparison Bonferroni correction. This tests paired group errors. A five-pair test across seeds or a user-level analysis answers a different question.
 
@@ -547,16 +557,24 @@ if __name__ == "__main__":
 ### revisit_mix.py
 
 ~~~python
-"""Fit the public head with a fixed paper setting. Arguments: days, cache, device."""
-import sys
-from argparse import Namespace
+"""Run the fixed heads or select a shared Mix-21D epoch with both caches."""
+from argparse import ArgumentParser, Namespace
+from copy import deepcopy
 from statistics import mean
 
 import torch
 import torch.nn.functional as F
 from train_retention import RetentionReader, UserRetentionModel, run_epoch, utils
 
-days, cache, device = sys.argv[1:]
+parser = ArgumentParser(description=__doc__)
+parser.add_argument("days", choices=["3", "21"])
+parser.add_argument("cache")
+parser.add_argument("device")
+parser.add_argument("--kuaisim-cache")
+cli = parser.parse_args()
+days, cache, device = cli.days, cli.cache, cli.device
+if cli.kuaisim_cache and days != "21":
+    parser.error("Paired MSE selection applies to Mix-21D only")
 width, lr, selected, metric = {
     "3": (256, 0.0005, 9, "mae"),
     "21": (128, 0.0001, 16, "mse"),
@@ -576,18 +594,58 @@ args = Namespace(train_file=cache, data_separator=",", n_worker=0,
                  test_holdout_per_user=2, loss="mse", output_hidden_dims=[width],
                  dropout_rate=0.1, l2_coef=0., model_path="", device=device,
                  batch_size=1024, val_batch_size=1024, test_batch_size=1024)
-reader = RetentionReader(args)
-print(reader.get_statistics())
-scores = []
-for seed in (619607, 11, 22, 33, 44):
+seeds = (619607, 11, 22, 33, 44)
+readers = {"Ours": RetentionReader(args)}
+if cli.kuaisim_cache:
+    import pandas as pd
+
+    def keys(path):
+        return pd.read_csv(path, usecols=["user_id", "session_id", "revisit_gap"])[
+            ["user_id", "session_id", "revisit_gap"]]
+
+    if not keys(cache).equals(keys(cli.kuaisim_cache)):
+        raise ValueError("The two caches must have matching ordered keys and targets")
+    other = Namespace(**vars(args))
+    other.train_file = cli.kuaisim_cache
+    readers["KuaiSim"] = RetentionReader(other)
+
+
+def make_model(reader, seed):
     utils.set_random_seed(seed)
-    model = PaperHead(args, reader.get_statistics(), device).to(device)
-    model.optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    for epoch in range(1, selected + 1):
-        run_epoch(model, reader, args, "train")
-        print(seed, epoch, run_epoch(model, reader, args, "val"))
-    scores.append(run_epoch(model, reader, args, "test")[metric])
-print(metric, scores, "mean", mean(scores))
+    return PaperHead(args, reader.get_statistics(), device).to(device)
+
+
+if cli.kuaisim_cache:
+    # Retain only the small regression heads, never the frozen encoders.
+    val_mse = torch.empty((2, len(seeds), 20), dtype=torch.float64)
+    states = {}
+    for i, (name, reader) in enumerate(readers.items()):
+        for j, seed in enumerate(seeds):
+            model = make_model(reader, seed)
+            model.optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+            for epoch in range(1, 21):
+                run_epoch(model, reader, args, "train")
+                val_mse[i, j, epoch - 1] = run_epoch(model, reader, args, "val")["mse"]
+                states[name, seed, epoch] = deepcopy(model.state_dict())
+    if not torch.isfinite(val_mse).all():
+        raise ValueError("Non-finite validation MSE")
+    pooled = val_mse.mean(dim=(0, 1))
+    selected = int(pooled.argmin()) + 1
+    print("Shared epoch", selected, "pooled validation MSE", pooled[selected - 1].item())
+
+for name, reader in readers.items():
+    scores = []
+    for seed in seeds:
+        model = make_model(reader, seed)
+        if cli.kuaisim_cache:
+            model.load_state_dict(states[name, seed, selected])
+        else:
+            model.optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+            for epoch in range(1, selected + 1):
+                run_epoch(model, reader, args, "train")
+                print(seed, epoch, run_epoch(model, reader, args, "val"))
+        scores.append(run_epoch(model, reader, args, "test")[metric])
+    print(name, metric, scores, "mean", mean(scores))
 ~~~
 
 ### figure8.py
