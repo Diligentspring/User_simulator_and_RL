@@ -1,12 +1,12 @@
 # Reproducing the Mix experiments
 
-Use the **[v1.1 data](https://github.com/Diligentspring/User_simulator_and_RL/releases/tag/v1.1)** with the **[v1.1 code snapshot](https://github.com/Diligentspring/User_simulator_and_RL/tree/v1.1)**. Use the [current guide on main](https://github.com/Diligentspring/User_simulator_and_RL/blob/main/REPRODUCIBILITY.md) for the updated Table 7 selection procedure. The training modules match the v1.1 snapshot.
+Use the **[v1.1 data](https://github.com/Diligentspring/User_simulator_and_RL/releases/tag/v1.1)** with the **[v1.1 code snapshot](https://github.com/Diligentspring/User_simulator_and_RL/tree/v1.1)**. Use the [current guide on main](https://github.com/Diligentspring/User_simulator_and_RL/blob/main/REPRODUCIBILITY.md) for the corrected Table 6 replay and the Table 7 selection procedure. The training modules match the v1.1 snapshot.
 
 | Goal | What you can reproduce | Section |
 | --- | --- | --- |
 | Tables 1–3 and Figures 2–6 | Cohort counts, trial means, rates, session summaries, plot coordinates and sample sizes from the release | [Data and figures](#data-and-figures) |
 | Tables 4, 5 and 7 | Retrain the public full model and evaluate it. The comparison models and ablations require additional implementations and runs. | [Response and revisit](#response-and-revisit) |
-| Table 6 | Reconstruct test groups, check history boundaries and recompute the aligned logged slope. The simulator columns require predictions. | [Session replay](#session-replay) |
+| Table 6 | Reconstruct the matched groups and logged slope, then verify the simulation averages from the per-seed results. A new simulation requires predictions. | [Session replay](#session-replay) |
 | Simulator inputs | Compare precise deciles, stored codes and rounded rollout boundaries on identical prefixes | [Revenue buckets](#revenue-buckets) |
 | Figure 8 | Redraw the reported labels or aggregate six FQE snapshots per run if you have them | [Policy evaluation](#policy-evaluation) |
 
@@ -142,29 +142,80 @@ For the revisit significance comparison, average each test group's absolute (3D)
 
 ## Session replay
 
-Table 6 uses several populations. Start from the Mix-3D response **test interactions** and keep the converted order. Use the original physical position only to diagnose the historical lookup.
+### Corrected Table 6 · Mix-3D
 
-| Step | Count | Definition |
-| --- | ---: | --- |
-| Test exposures | 1,563,461 | Per-user event split above |
-| Physical sessions represented | 58,675 | Distinct `session_id` |
-| Test groups | 58,560 | Distinct user and training group pairs, including 115 spanning two physical sessions |
-| Logged groups after historical restoration | 58,611 | Includes 51 additional groups contributed by prefixes |
-| Simulated groups for slopes | 58,560 | One trajectory per test group |
-| Revisit comparisons | 20,316 | Separate head test split |
+The corrected replay compares the same **58,560 groups** in the real logs and both simulations. It replaces the earlier positional history reconstruction. Our simulator reduces the absolute slope error by **23.6%** relative to KuaiSim. Both models underestimate the magnitude of the decline in session duration.
 
-**History restoration.** For each group's first held-out row, the historical routine subtracted its zero-based physical position from its row number in the training log. Physical order and training group boundaries differ. This placed 111 starts outside the target group, including 3 before the current user's first row. The check below detects these cases by index arithmetic and clips at the user boundary before reading any row. This yields the same 58,611 distinct keys. Original cross-user ordering is unavailable in the randomized release. For an aligned analysis take only preceding rows with the same user and model group and count each row once.
+| Metric | Real logs | KuaiSim | Ours |
+| --- | ---: | ---: | ---: |
+| Slope (minutes per 0.1 increase in revenue density) | −1.8433 | −1.4534 | −1.5453 |
+| Absolute slope error | 0 | 0.3899 | **0.2980** |
+| Feedback-rate Wasserstein-1 | 0 | 0.090 | **0.083** |
+| Feedback-rate KS | 0 | 0.280 | **0.242** |
+| Revisit-gap Wasserstein-1 (hours) | 0 | 3.431 | **3.314** |
+| Revisit-gap KS | 0 | 0.533 | **0.513** |
 
-**Slope.** Compute a duration proxy in minutes as the sum of `long_view * item_duration_ms / 60000`, including observed prefix rows. Substitute 60,000 ms for missing durations before multiplication. The historical logs used a negative sentinel for 229,679 test exposures. Use the cumulative fraction of `exposure_type != 1` through the last retained physical position as x. Fit ordinary least squares with an intercept across groups, then multiply the coefficient by 0.1. This differs from the binned playback means of Figure 3.
+### Recompute the logged slope from v1.1
 
-For the historical simulations, use the saved epoch-14 Mix-3D long-view and leave logits in test order. For each seed in `11, 22, 33, 44, 55` draw `u_long, u_leave = np.random.default_rng(seed).random((2, len(test)))`, reusing the draws across models. Compare each draw with the corresponding sigmoid probability. Include rows through the first sampled leave or group end. Add observed prefix duration, fit one slope per seed and average the slopes. The relative error reduction is `1 - abs(ours - real) / abs(kuaisim - real)`.
+After [setup](#setup), run the checker extracted from this version of the guide.
 
-| Analysis | Logged | KuaiSim | Ours | Relative error reduction |
-| --- | ---: | ---: | ---: | ---: |
-| Table 6, historical restoration | −1.8011 | −1.4172 | −1.5084 | 23.8% |
-| Same user and group, 58,560 groups on both sides | −1.84325 | −1.45339 | −1.54530 | 23.6% |
+~~~bash
+python check_reproduction.py ../mix-release/mix-21d.parquet
+~~~
 
-The public check returns the aligned logged slope (−1.843255 at six decimals). The simulated sensitivity estimates use the original saved predictions. The second row checks slope sensitivity only. For the historical feedback distances, compute each group's mean rate per channel on the 58,611 shared replay keys. Compute Wasserstein-1 and the two-sample KS statistic separately for each of the seven channels excluding leave and average across channels. Compute gap distances in hours on the head test set for each seed, then average distances.
+1. **Select the test events.** Keep rows with a non-null `mix3__training_position` and sort each user by that position. Of each user's `n` rows, reserve the first `floor(0.7 * n)` for training and the next `floor(0.1 * n)` for validation. The remaining 1,563,461 test events cover 58,675 physical sessions.
+2. **Recover the history.** Use one trajectory per `(user_id, mix3__model_session_index)` pair with at least one test event. Of the 58,560 pairs, 115 span two physical sessions in the test set. Prepend only earlier rows of the same pair before its first test event. Count each source row once. The real log keeps all test events, giving 818,992 prefix rows and **2,382,453 total rows**.
+3. **Compute one point per trajectory.** Before reordering the data, compute each row's cumulative fraction of `exposure_type != 1` within its physical `session_id`, including the row itself. Use the value at the last retained event as revenue density. For duration in minutes, sum `long_view * item_duration_ms / 60000` over the observed prefix and retained test events. Substitute 60,000 ms for missing durations before multiplication.
+4. **Fit the slope.** Regress duration on unbinned density by ordinary least squares with an intercept, weighting each group equally. Multiply the coefficient by 0.1. The checker prints `Mix-3D aligned logged slope per 0.1: -1.843255`.
+
+**Why the counts changed.** The earlier replay subtracted the physical session position from a row index in training order. This put 111 prefix starts outside their group, including 3 before the user's first row. It added 51 groups with no test event and counted 1,685 distinct source rows more than once in the archived log (1,703 extra uses).
+
+The public release randomizes user order. The checker's `legacy` diagnostics clip each lookup at the user's first row, yielding 58,611 groups and 1,680 repeated rows (1,698 extra uses). These diagnostics do not enter the corrected results.
+
+### Replay the saved predictions
+
+The simulations use fixed Mix-3D epoch-14 predictions on logged test inputs. Sampled feedback determines the cutoff and metrics. It is never fed back into the encoder. Exact replay requires both sets of saved logits and the original test order, which are outside the release. The logged check above needs only the public data.
+
+1. Align each model's logits with the same test events and check each channel's labels against the log. Apply sigmoid once to the raw logits.
+2. For each model and each seed in `11, 22, 33, 44, 55`, reset `rng = np.random.default_rng(seed)`. Draw a full test vector with `rng.random(len(test)) < probability` for each channel in order — `long_view`, `is_leave`, `is_click` (public `valid_play`), `short_view`, `is_like`, `is_comment`, `is_follow`, `is_forward`. This pairs the random draws across models.
+3. Within each group, retain test events through the first sampled leave, including that event, or to group end if there is no leave. Keep the observed prefix unchanged. Use sampled long views on retained test events and the density at the new endpoint. Fit one slope per seed as above.
+4. For each of the seven channels excluding leave, divide the sum of observed prefix hits and retained simulated hits by the combined event count in that group. Compare the distribution of these rates across groups with the corresponding real-log rates using Wasserstein-1 and the two-sample Kolmogorov–Smirnov (KS) statistic. Average each distance over channels, then over simulation seeds.
+
+**Revisit gaps** use the separate [Mix-3D revisit test split](#response-and-revisit) of 20,316 labeled groups. For each regression-head seed (`619607, 11, 22, 33, 44`), compare predicted and observed gaps in hours using Wasserstein-1 and KS. Average each distance over the five seeds. The history correction leaves these two rows unchanged.
+
+### Verify the simulation averages
+
+Run this standalone Python block to check the first four rows from the archived replay summaries. The standard deviations of the slopes across sampling seeds are 0.0126 for KuaiSim and 0.0149 for Ours with the model weights fixed. Use unrounded mean slopes to compute absolute errors and the relative reduction.
+
+~~~python
+from statistics import mean, stdev
+
+# Each tuple holds the slope, mean feedback Wasserstein-1 and mean feedback KS.
+real = -1.8432549716547992
+runs = {
+    "KuaiSim": {
+        11: (-1.4553375079203477, 0.08940442532611541, 0.28007903981264637),
+        22: (-1.4581242642498433, 0.08978709711108253, 0.28023272833723656),
+        33: (-1.4629144226788529, 0.08953819485478606, 0.2800863583138173),
+        44: (-1.4313664650614073, 0.0895369632874367, 0.2799497462919594),
+        55: (-1.459204045025094, 0.08951900150463975, 0.2808767564402811),
+    },
+    "Ours": {
+        11: (-1.534464725798624, 0.08320880685560092, 0.24264734582357536),
+        22: (-1.5266838137334813, 0.08314914949769811, 0.24236924277907887),
+        33: (-1.5621726652212713, 0.08308783866521893, 0.24285226385636222),
+        44: (-1.5461934274293174, 0.08313017151376413, 0.24228629976580796),
+        55: (-1.5569802295546422, 0.08299048578429323, 0.24201551522248246),
+    },
+}
+errors = {}
+for model, rows in runs.items():
+    slopes, w1, ks = zip(*rows.values())
+    errors[model] = abs(mean(slopes) - real)
+    print(model, f"slope={mean(slopes):.4f} error={errors[model]:.4f}",
+          f"W1={mean(w1):.3f} KS={mean(ks):.3f} slope_sd={stdev(slopes):.4f}")
+print(f"Relative error reduction = {1 - errors['Ours'] / errors['KuaiSim']:.1%}")
+~~~
 
 ## Revenue buckets
 
@@ -460,30 +511,46 @@ def revisit_check(rows, counts):
 
 
 def table6_check(rows, counts):
-    """Diagnose positional lookups without ever reading a different user's prefix."""
+    """One trajectory per held-out (user, model group) key, in training order."""
     test = rows[rows.test]
     first = test.drop_duplicates('key')
+    counts['test interactions'] += len(test)
+    counts['test physical sessions'] += test.session_id.nunique()
+    counts['test groups'] += len(first)
+    counts['groups spanning physical sessions'] += int(
+        (test.groupby('key').session_id.nunique() > 1).sum())
+
+    # A user's test set is a suffix. Within each selected key, all earlier
+    # non-test rows are the observed prefix. A boolean mask takes each row once.
+    replay = rows.loc[rows.key.isin(first.key)].copy()
+    prefix = replay.loc[~replay.test]
+    cutoff = first.set_index('key').t
+    if not prefix.t.lt(prefix.key.map(cutoff)).all() or len(replay) != len(prefix) + len(test):
+        raise ValueError('Expected disjoint prefixes followed by all test rows')
+    counts['aligned prefix rows'] += len(prefix)
+    counts['aligned logged rows'] += len(replay)
+    replay['proxy'] = replay.long_view * replay.item_duration_ms.fillna(60_000) / 60_000
+    points = replay.groupby('key').agg(minutes=('proxy', 'sum'), density=('share', 'last'))
+    counts['aligned replay groups'] += len(points)
+
+    # Diagnose the old positional lookup separately. Clip at each user's
+    # first row before indexing. No diagnostic row enters the corrected slope.
     end = first.index.to_numpy()
     start = end - first.position.to_numpy(dtype=np.int64)
     limit = end - first.t.to_numpy(dtype=np.int64)
     safe = np.maximum(start, limit)
     crossed = start < limit
     outside = crossed | (rows.key.to_numpy()[safe] != first.key.to_numpy())
-    counts['test interactions'] += len(test)
-    counts['test physical sessions'] += test.session_id.nunique()
-    counts['test groups'] += len(first)
-    counts['starts outside group'] += int(outside.sum())
-    counts['starts before user'] += int(crossed.sum())
+    counts['legacy starts outside group'] += int(outside.sum())
+    counts['legacy starts before user'] += int(crossed.sum())
     delta = np.zeros(len(rows) + 1, dtype=np.int64)
     np.add.at(delta, safe, 1)
     np.add.at(delta, end, -1)
-    included = (np.cumsum(delta[:-1]) > 0) | rows.test.to_numpy()
-    counts['user-clipped replay groups'] += rows.loc[included, 'key'].nunique()
-
-    # Aligned check: include only the same group's earlier rows and test rows.
-    rows['proxy'] = rows.long_view * rows.item_duration_ms.fillna(60_000) / 60_000
-    return rows[rows.key.isin(first.key)].groupby('key').agg(
-        minutes=('proxy', 'sum'), density=('share', 'last'))
+    uses = np.cumsum(delta[:-1]) + rows.test.to_numpy()
+    counts['legacy user-clipped groups'] += rows.loc[uses > 0, 'key'].nunique()
+    counts['legacy user-clipped repeated source rows'] += int((uses > 1).sum())
+    counts['legacy user-clipped extra uses'] += int(np.maximum(uses - 1, 0).sum())
+    return points
 
 
 def check_view(frame, prefix, labels, counts):
