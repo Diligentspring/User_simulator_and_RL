@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+output/
+runs/
+data/
+mix-release*/
+*.checkpoint
+.DS_Store
